@@ -23,10 +23,13 @@ class Arranged(val id: String, val topics: List<Topic>)
  */
 class Feed(private val app: App) {
     val shown = MutableStateFlow(Snapshot())
+
     /** The reader asked for new content, by pulling down or choosing boards. */
     val asked = MutableStateFlow(false)
+
     /** Last list on screen, so coming back to it is instant and keeps its place. */
     var arranged: Arranged? = null
+
     val boards = MutableStateFlow<Map<String, List<Topic>>>(emptyMap())
     val loading = MutableStateFlow(false)
     val error = MutableStateFlow<String?>(null)
@@ -59,24 +62,31 @@ class Feed(private val app: App) {
     fun refresh(first: String? = null) {
         refreshed = System.currentTimeMillis()
         job?.cancel()
+
         job = app.scope.launch {
             loading.value = true
+
             try {
                 val list = app.prefs.value.boards.sortedByDescending { it == first }
                 coroutineScope { for (b in list) if (b !in boards.value) launch { app.api.cachedCatalog(b)?.let { put(b, it) } } }
                 fun showFirst() { if (shown.value.boards.isEmpty() && boards.value.isNotEmpty()) show() }
                 showFirst()
+
                 // With nothing saved yet, wait a moment so the first list is already a mix of boards.
                 val started = System.currentTimeMillis()
+
                 var failed: Throwable? = null
                 var offline = false
+
                 for (b in list) try {
                     val r = app.api.catalog(b, background = b != first && b != list.first())
                     offline = offline || r.offline
                     put(b, r.data)
                     if (System.currentTimeMillis() - started > 4_000) showFirst()
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = e }
+
                 showFirst()
+
                 error.value = when {
                     offline -> "Offline, showing the last copy"
                     failed != null -> "Couldn't load some boards"
@@ -91,6 +101,7 @@ class Feed(private val app: App) {
     private fun put(board: String, posts: List<Post>) {
         boards.update { it + (board to posts.filter { p -> p.sticky == 0 }.map { p -> Topic(board, p) }) }
         val counts = posts.associate { "$board/${it.no}" to it.replies }
+
         app.library.update { l ->
             fun Visit.fresh() = counts[key]?.let { if (it != latest) copy(latest = it) else this } ?: this
             l.copy(history = l.history.map { it.fresh() }, savedVisits = l.savedVisits.map { it.fresh() })
@@ -103,12 +114,14 @@ fun arrange(
     sort: Sort, muted: List<String>, hidden: Set<String>, now: Long = System.currentTimeMillis() / 1000,
 ): List<Topic> {
     val pools = (if (only != null) listOf(only) else follow).mapNotNull { all[it] }
+
     val picked = pools.map { pool ->
         pool.filter { t ->
             t.key !in hidden && !t.op.matches(muted) &&
                 (query.isBlank() || t.title.contains(query, true) || t.text.contains(query, true))
         }
     }
+
     return when (sort) {
         Sort.NEW -> picked.flatten().sortedByDescending { it.op.time }
         Sort.ACTIVE -> picked.flatten().sortedByDescending { it.op.last_modified }
@@ -118,6 +131,7 @@ fun arrange(
             // Short threads are held back until a few people have joined in; old giants cool off.
             fun heat(t: Topic) = (t.op.replies + 1) * (t.op.replies / 12.0).coerceIn(.1, 1.0) /
                 ((now - t.op.time).coerceAtLeast(0) / 3600.0 + 1.5)
+
             val typical = pool.map(::heat).sorted().let { it.getOrElse(it.size / 2) { 1.0 } }.coerceAtLeast(0.01)
             topics.map { it to heat(it) / typical }
         }.sortedByDescending { it.second }.map { it.first }
@@ -134,10 +148,12 @@ class Reel(private val app: App, first: List<Media>, private val more: List<Topi
     fun loadMore() {
         if (busy.value || next >= more.size) return
         busy.value = true
+
         app.scope.launch(Dispatchers.Main) {
             try {
                 var added = false
                 var misses = 0
+
                 while (!added && next < more.size && misses < 4) {
                     val t = more[next++]
                     val posts = try { app.api.thread(t.board, t.op.no).data } catch (e: java.io.IOException) { misses++; continue }

@@ -1,14 +1,15 @@
 import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
 android {
     namespace = "app.dusk"
     compileSdk = 36
+
     defaultConfig {
         applicationId = "app.dusk"
         minSdk = 26
@@ -16,12 +17,16 @@ android {
         versionCode = 3
         versionName = "1.2"
     }
+
     // Personal sideload key. Updates must be signed with the same one, so keep dusk.jks backed up.
     val keyFile = rootProject.file("dusk.jks")
+
     val keyProps = Properties().apply {
         rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
     }
+
     val canSign = keyFile.exists() && keyProps.containsKey("password")
+
     signingConfigs {
         if (canSign) create("personal") {
             storeFile = keyFile
@@ -30,6 +35,7 @@ android {
             keyPassword = keyProps.getProperty("password")
         }
     }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -38,16 +44,20 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
     buildFeatures { compose = true }
     testOptions.unitTests.isIncludeAndroidResources = true
     lint { checkReleaseBuilds = false }
 }
+
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     optIn.addAll("androidx.compose.material3.ExperimentalMaterial3Api", "androidx.compose.foundation.ExperimentalFoundationApi", "androidx.compose.foundation.layout.ExperimentalLayoutApi") } }
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.compose.material3:material3")

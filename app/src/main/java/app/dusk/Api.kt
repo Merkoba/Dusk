@@ -29,9 +29,7 @@ class Api(private val http: OkHttpClient, private val cache: File, private val k
     private var last = 0L
     private val checked = ConcurrentHashMap<String, Long>()
     private val gone = ConcurrentHashMap.newKeySet<String>()
-
     init { cache.mkdirs(); kept.mkdirs() }
-
     suspend fun boards() = get("boards.json", 86_400_000, true) { json.decodeFromString<BoardsPage>(it).boards }
 
     suspend fun catalog(board: String, background: Boolean = false) = get("$board/catalog.json", 10_000, !background) {
@@ -69,31 +67,36 @@ class Api(private val http: OkHttpClient, private val cache: File, private val k
     private fun name(path: String) = path.replace('/', '_')
     private fun file(path: String) = File(cache, name(path))
     private fun readable(path: String) = listOf(file(path), File(kept, name(path))).firstOrNull { it.exists() }
-
     private class Copy<T>(val data: T, val modified: Long)
 
     private suspend fun <T> get(path: String, minAge: Long, isUrgent: Boolean, decode: (String) -> T): Fetched<T> =
         withContext(Dispatchers.IO) {
             // Login pages and half-written files are not JSON; treat them like any other failed load.
             fun parse(text: String): T = try { decode(text) } catch (e: IllegalArgumentException) { throw IOException("The site sent something unexpected", e) }
+
             val local = readable(path)?.let { f ->
                 try { Copy(parse(f.readText()), f.lastModified()) } catch (e: IOException) { f.delete(); null }
             }
+
             val isGone = path in gone
             val fresh = isGone || System.currentTimeMillis() - (checked[path] ?: 0) < minAge
             if (fresh && local != null) return@withContext Fetched(local.data, gone = isGone)
             if (isUrgent) urgent.incrementAndGet()
             var counted = isUrgent
+
             try {
                 // Background board loading steps aside whenever the reader is waiting for something.
                 while (!isUrgent && urgent.get() > 0) delay(50)
+
                 gate.withLock {
                     delay((last + 1000 - System.currentTimeMillis()).coerceIn(0, 1000))
                     last = System.currentTimeMillis()
                 }
+
                 if (counted) { urgent.decrementAndGet(); counted = false }
                 val req = Request.Builder().url("https://a.4cdn.org/$path")
                 if (local != null) req.header("If-Modified-Since", httpDate(local.modified))
+
                 http.newCall(req.build()).execute().use { r ->
                     when {
                         r.code == 304 && local != null -> {

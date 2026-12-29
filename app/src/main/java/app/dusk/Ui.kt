@@ -32,6 +32,7 @@ object T {
     val red = Color(0xFFCC6666); val orange = Color(0xFFDE935F); val yellow = Color(0xFFF0C674)
     val green = Color(0xFFB5BD68); val aqua = Color(0xFF8ABEB7); val blue = Color(0xFF81A2BE); val purple = Color(0xFFB294BB)
     private val wheel = listOf(blue, green, purple, orange, aqua, yellow, red)
+
     /** Every board keeps its own colour, so a mixed feed is readable at a glance. */
     fun board(b: String) = wheel[(b.fold(7) { a, c -> a * 31 + c.code } and 0x7fffffff) % wheel.size]
 }
@@ -45,6 +46,7 @@ fun DuskTheme(p: Prefs, content: @Composable () -> Unit) {
     val card = if (p.black) Color(0xFF111213) else Color(0xFF282A2E)
     val high = if (p.black) Color(0xFF232527) else Color(0xFF373B41)
     val base = LocalDensity.current
+
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = T.blue, onPrimary = Color(0xFF1D1F21), primaryContainer = high, onPrimaryContainer = T.fg,
@@ -69,10 +71,12 @@ fun DuskTheme(p: Prefs, content: @Composable () -> Unit) {
 @Composable
 fun Thumb(m: Media, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop, saved: Boolean = false) {
     val hide = LocalApp.current.prefs.flow.collectAsState().value.blurThumbs || m.spoiler
+
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         if (hide && android.os.Build.VERSION.SDK_INT < 31) {
             Text(if (m.spoiler) "Spoiler" else "Hidden", Modifier.align(Alignment.Center), color = T.dim, fontSize = 11.sp)
         } else AsyncImage(m.thumb, m.filename, Modifier.fillMaxSize().then(if (hide) Modifier.blur(18.dp) else Modifier), contentScale = scale)
+
         if (m.isVideo || m.ext == ".gif") Row(
             Modifier.align(Alignment.BottomStart).padding(5.dp).background(Color(0xB0000000), RoundedCornerShape(6.dp)).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -80,6 +84,7 @@ fun Thumb(m: Media, modifier: Modifier = Modifier, scale: ContentScale = Content
             if (m.isVideo) Icon(Icons.Rounded.PlayArrow, "Video", Modifier.size(16.dp), tint = Color.White)
             else Text("GIF", color = Color.White, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
         }
+
         if (saved) Icon(Icons.Rounded.CheckCircle, "Downloaded", Modifier.align(Alignment.TopEnd).padding(5.dp).size(18.dp)
             .background(Color(0xB0000000), RoundedCornerShape(9.dp)), tint = T.green)
     }
@@ -118,6 +123,7 @@ fun Action(icon: ImageVector, text: String, tint: Color = T.fg, onClick: () -> U
 /** True until the reader scrolls down; scrolling up brings it back. Attach [modifier] around the scrolling content. */
 class Reveal {
     var shown by mutableStateOf(true)
+
     val modifier = Modifier.nestedScroll(object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             if (available.y < -6) shown = false else if (available.y > 6) shown = true

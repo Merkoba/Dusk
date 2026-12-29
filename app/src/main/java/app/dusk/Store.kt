@@ -10,7 +10,6 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
-
 enum class Sort(val label: String) { HOT("Hot"), NEW("New"), ACTIVE("Active"), MEDIA("Most media") }
 
 @Serializable
@@ -56,6 +55,7 @@ data class Library(
 
     fun put(v: Visit, toTop: Boolean = true): Library {
         val rest = history.filter { it.key != v.key }
+
         return copy(
             history = if (toTop) (listOf(v) + rest).take(300) else history.map { if (it.key == v.key) v else it },
             savedVisits = savedVisits.map { if (it.key == v.key) v else it },
@@ -70,9 +70,11 @@ data class Library(
 /** A value kept in memory and written to disk in the background, newest state wins. */
 class Store<T>(file: File, private val serializer: KSerializer<T>, default: T, scope: CoroutineScope) {
     private val atomic = AtomicFile(file)
+
     private val state = MutableStateFlow(
         runCatching { json.decodeFromString(serializer, atomic.readFully().decodeToString()) }.getOrDefault(default)
     )
+
     private val dirty = Channel<Unit>(Channel.CONFLATED)
     val flow = state.asStateFlow()
     val value get() = state.value
@@ -81,10 +83,12 @@ class Store<T>(file: File, private val serializer: KSerializer<T>, default: T, s
         scope.launch(Dispatchers.IO) {
             for (x in dirty) {
                 val out = runCatching { atomic.startWrite() }.getOrNull() ?: continue
+
                 try {
                     out.write(json.encodeToString(serializer, state.value).encodeToByteArray())
                     atomic.finishWrite(out)
                 } catch (e: Exception) { atomic.failWrite(out) }
+
                 delay(300)
             }
         }

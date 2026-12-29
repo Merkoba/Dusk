@@ -39,6 +39,7 @@ fun HomeScreen() {
     LaunchedEffect(follow) { app.feed.refreshIfStale() }
     val holder = rememberSaveableStateHolder()
     androidx.activity.compose.BackHandler(tab != 0 && nav.reel == null) { tab = 0 }
+
     Scaffold(bottomBar = {
         NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             listOf("Browse" to Icons.Rounded.Explore, "Library" to Icons.Rounded.Bookmarks, "Settings" to Icons.Rounded.Tune).forEachIndexed { i, (l, icon) ->
@@ -81,29 +82,37 @@ private fun Browse() {
 
     fun arranged(from: Map<String, List<Topic>>) =
         arrange(from, prefs.boards, only, query, prefs.sort, prefs.mutedWords, library.hidden.toHashSet(), shown.at / 1000)
+
     val view by produceState(app.feed.arranged, shown, prefs.boards, only, query, prefs.sort, prefs.mutedWords, library.hidden) {
         value = withContext(Dispatchers.Default) { Arranged("${shown.at} $only ${prefs.sort} $query", arranged(shown.boards)) }
         app.feed.arranged = value
     }
+
     val topics = view?.topics
+
     val waiting by produceState(0, latest, view, loading) {
         value = if (loading) 0 else withContext(Dispatchers.Default) {
             val have = view?.topics.orEmpty().mapTo(HashSet()) { it.key }
             arranged(latest).count { it.key !in have }
         }
     }
+
     val list = rememberSaveable(view?.id, saver = LazyListState.Saver) { LazyListState() }
     val wall = rememberSaveable(view?.id, saver = LazyStaggeredGridState.Saver) { LazyStaggeredGridState() }
     LaunchedEffect(only, shown, latest) { only?.let { if (it !in shown.boards) app.feed.showBoard(it) } }
+
     LaunchedEffect(asked, loading) {
         if (!asked || loading) return@LaunchedEffect
         app.feed.asked.value = false
+
         // Whoever has already scrolled on keeps their place and gets the button instead.
         if (!(if (prefs.wall) wall.canScrollBackward else list.canScrollBackward)) app.feed.show()
     }
+
     val scope = rememberCoroutineScope()
     val reveal = remember { Reveal() }
     fun top() = scope.launch { reveal.shown = true; list.scrollToItem(0); wall.scrollToItem(0) }
+
     fun watch() {
         val pool = topics.orEmpty().filter { it.op.images > 0 || it.op.hasMedia }
         nav.reel = Reel(app, emptyList(), pool).also { it.loadMore() }
@@ -115,6 +124,7 @@ private fun Browse() {
             if (!topics.isNullOrEmpty()) reveal.Show {
                 val label = if (only == null) "Watch all" else "Watch /$only/"
                 val still by remember(list, wall) { derivedStateOf { list.firstVisibleItemIndex == 0 && wall.firstVisibleItemIndex == 0 } }
+
                 ExtendedFloatingActionButton({ Text(label, fontWeight = FontWeight.SemiBold) }, { Icon(Icons.Rounded.PlayArrow, label) }, ::watch,
                     expanded = still, containerColor = T.orange, contentColor = Color(0xFF1D1F21))
             }
@@ -126,9 +136,11 @@ private fun Browse() {
                     androidx.activity.compose.BackHandler { searching = false; query = "" }
                     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
                     LaunchedEffect(Unit) { focus.requestFocus() }
+
                     androidx.compose.foundation.text.BasicTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = T.fg), cursorBrush = androidx.compose.ui.graphics.SolidColor(T.orange),
                         decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search your boards", color = T.dim); inner() } })
+
                     IconButton({ searching = false; query = "" }) { Icon(Icons.Rounded.Close, "Close search") }
                 } else {
                     Box(Modifier.weight(1f)) {
@@ -136,6 +148,7 @@ private fun Browse() {
                             Text(prefs.sort.label, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = T.fg)
                             Icon(Icons.Rounded.ExpandMore, "Change order", tint = T.dim)
                         }
+
                         DropdownMenu(sortMenu, { sortMenu = false }) {
                             Sort.entries.forEach { s ->
                                 DropdownMenuItem({ Text(s.label, color = if (s == prefs.sort) T.orange else T.fg) }, {
@@ -144,23 +157,28 @@ private fun Browse() {
                             }
                         }
                     }
+
                     if (waiting > 0) FilledTonalButton({ app.feed.show(); reveal.shown = true }, contentPadding = PaddingValues(12.dp, 0.dp)) {
                         Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(16.dp))
                         Text("$waiting new", Modifier.padding(start = 4.dp), maxLines = 1)
                     } else error?.let {
                         Text(it, Modifier.widthIn(max = 150.dp), color = T.yellow, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
+
                     IconButton({ searching = true }) { Icon(Icons.Rounded.Search, "Search") }
+
                     IconButton({ app.prefs.update { it.copy(wall = !it.wall) } }) {
                         if (prefs.wall) Icon(Icons.Rounded.ViewAgenda, "Show as list") else Icon(Icons.Rounded.Dashboard, "Show as picture wall")
                     }
                 }
             }
+
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { BoardChip("All", only == null, T.fg) { only = null; top() } }
                 items(prefs.boards) { b -> BoardChip("/$b/", only == b, T.board(b)) { only = if (only == b) null else b; if (only != null) app.feed.refresh(b); top() } }
                 item { BoardChip("Edit", false, T.dim) { nav.go(Screen.Boards) } }
             }
+
             PullToRefreshBox(loading && asked, { app.feed.asked.value = true; app.feed.refresh(only) }, Modifier.fillMaxSize()) {
                 when {
                     topics.isNullOrEmpty() && (loading || topics == null) -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
@@ -179,6 +197,7 @@ private fun Browse() {
             }
         }
     }
+
     menu?.let { TopicMenu(it) { menu = null } }
 }
 
@@ -192,6 +211,7 @@ private fun BoardChip(text: String, on: Boolean, color: Color, onClick: () -> Un
 @Composable
 private fun TopicCard(t: Topic, showBoard: Boolean, visit: Visit?, onClick: () -> Unit, onLong: () -> Unit) {
     val haptic = LocalHapticFeedback.current
+
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
             .combinedClickable(onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onLong() }, onLongClickLabel = "More", onClick = onClick)
@@ -201,8 +221,10 @@ private fun TopicCard(t: Topic, showBoard: Boolean, visit: Visit?, onClick: () -
             Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (visit != null) T.dim else T.fg)
             val rest = if (t.op.sub.isBlank()) t.text.removePrefix(t.title).trim() else t.text
             if (rest.isNotEmpty()) Text(rest, Modifier.padding(top = 4.dp), color = T.dim, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
             // Counted from this list's own numbers, so the tag can't pop in while you read.
             val unread = if (visit != null) t.op.replies - visit.replies else 0
+
             FlowRow(Modifier.padding(top = 8.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 if (showBoard) Tag("/${t.board}/", T.board(t.board))
                 Meta(Icons.AutoMirrored.Rounded.Chat, "${t.op.replies}", "Replies")
@@ -211,6 +233,7 @@ private fun TopicCard(t: Topic, showBoard: Boolean, visit: Visit?, onClick: () -
                 if (unread > 0) Tag("$unread new", T.orange)
             }
         }
+
         t.media?.let { Spacer(Modifier.width(12.dp)); Thumb(it, Modifier.size(88.dp)) }
     }
 }
@@ -218,10 +241,13 @@ private fun TopicCard(t: Topic, showBoard: Boolean, visit: Visit?, onClick: () -
 @Composable
 private fun WallCard(t: Topic, showBoard: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
     val m = t.media!!
+
     Box(Modifier.fillMaxWidth().aspectRatio((m.w.toFloat() / m.h.coerceAtLeast(1)).coerceIn(.6f, 1.5f)).clip(RoundedCornerShape(14.dp)).combinedClickable(onLongClick = onLong, onLongClickLabel = "More", onClick = onClick)) {
         Thumb(m, Modifier.fillMaxSize())
+
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000)))).padding(10.dp, 28.dp, 10.dp, 10.dp)) {
             Text(t.title, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showBoard) Text("/${t.board}/", color = T.board(t.board), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Meta(Icons.Rounded.Image, "${t.pictures}", "Pictures and videos", Color(0xFFDDDDDD))
@@ -237,26 +263,33 @@ private fun TopicMenu(t: Topic, close: () -> Unit) {
     val save = rememberSaver()
     val scope = rememberCoroutineScope()
     val library by app.library.flow.collectAsState()
+
     Sheet(close) {
         Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
             Text(t.title, Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Action(Icons.Rounded.PlayArrow, "Watch this thread", T.orange) { close(); nav.reel = Reel(app, emptyList(), listOf(t)).also { it.loadMore() } }
             Action(Icons.Rounded.GridView, "Open its gallery", T.blue) { close(); nav.go(Screen.Thread(t.board, t.op.no, t.title, media = true)) }
+
             Action(Icons.Rounded.Download, "Download all ${t.pictures} files", T.green) {
                 scope.launch {
                     try {
                         val posts = app.api.thread(t.board, t.op.no).data
                         save(posts.mapNotNull { it.media(t.board, t.op.no, t.title) })
                     } catch (e: java.io.IOException) { launch { nav.snack.showSnackbar(e.message ?: "Couldn't load the thread") } }
+
                     if (!Downloads.needsFolder(app.prefs.value)) close()
                 }
             }
+
             val saved = t.key in library.saved
+
             Action(if (saved) Icons.Rounded.BookmarkRemove else Icons.Rounded.BookmarkAdd, if (saved) "Remove from library" else "Keep in library", T.yellow) {
                 app.keepThread(t.board, t.op.no, t.title, t.media?.thumb, t.op.replies); close()
             }
+
             Action(Icons.Rounded.VisibilityOff, "Hide", T.red) {
                 app.library.update { it.copy(hidden = (listOf(t.key) + it.hidden).take(1000)) }; close()
+
                 app.scope.launch(Dispatchers.Main) {
                     if (nav.snack.showSnackbar("Thread hidden", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) app.library.update { it.copy(hidden = it.hidden - t.key) }
                 }
@@ -271,6 +304,7 @@ fun App.keepThread(board: String, no: Long, title: String, thumb: String?, repli
     val on = key !in library.value.saved
     val v = library.value.visit(key) ?: Visit(board, no, title, thumb, at = System.currentTimeMillis(), latest = replies)
     library.update { it.toggleSaved(v) }
+
     scope.launch {
         if (on) runCatching { api.thread(board, no, background = true) }
         api.keep(board, no, key in library.value.saved)
@@ -283,16 +317,20 @@ private fun LibraryTab() {
     val nav = LocalNav.current
     val lib by app.library.flow.collectAsState()
     var history by rememberSaveable { mutableStateOf(false) }
+
     Column {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Library", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             if (history && lib.history.isNotEmpty()) TextButton({ app.library.update { it.copy(history = emptyList()) } }) { Text("Clear") }
         }
+
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             SegmentedButton(!history, { history = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Kept") }
             SegmentedButton(history, { history = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Recent") }
         }
+
         val list = if (history) lib.history else lib.savedVisits
+
         if (list.isEmpty()) {
             if (history) Empty("Nothing read yet", "Threads you open show up here, with a count of what's new.")
             else Empty("Nothing kept yet", "Tap the bookmark in a thread. Its text stays on your phone even after the thread is deleted.")
@@ -304,14 +342,17 @@ private fun LibraryTab() {
                         val hide = app.prefs.flow.collectAsState().value.blurThumbs
                         if (!hide) coil3.compose.AsyncImage(it, null, Modifier.padding(end = 12.dp).size(60.dp).clip(RoundedCornerShape(10.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     }
+
                     Column(Modifier.weight(1f)) {
                         Text(v.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
                         Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                             Tag("/${v.board}/", T.board(v.board))
                             if (v.unread > 0) Tag("${v.unread} new", T.orange)
                             Text(if (v.gone) "Deleted online" else ago(v.at / 1000), color = T.dim, fontSize = 12.sp)
                         }
                     }
+
                     if (!history) IconButton({ app.keepThread(v.board, v.no, v.title, v.thumb, v.latest) }) { Icon(Icons.Rounded.BookmarkRemove, "Remove from library", tint = T.dim) }
                 }
             }
@@ -331,6 +372,7 @@ fun BoardsScreen() {
     LaunchedEffect(attempt) { error = null; try { app.feed.loadDirectory() } catch (e: java.io.IOException) { error = "Couldn't load the board list. Check your connection." } }
     val names = remember(all) { all.associate { it.board to Comment.plain(it.title) } }
     fun set(f: (List<String>) -> List<String>) = app.prefs.update { it.copy(boards = f(it.boards)) }
+
     Scaffold(
         topBar = { TopAppBar({ Text("Your boards", fontWeight = FontWeight.Bold) }, navigationIcon = { IconButton(nav::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } }) },
         bottomBar = {
@@ -348,16 +390,20 @@ fun BoardsScreen() {
                     IconButton({ set { it - b } }) { Icon(Icons.Rounded.Close, "Remove", tint = T.red) }
                 }
             }
+
             item {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 12.dp), placeholder = { Text("Find a board, like “wallpapers”") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp))
+
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { app.prefs.update { it.copy(adult = !it.adult) } }.padding(12.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text("Show 18+ boards"); Text("Only turn on if you're an adult", color = T.dim, fontSize = 13.sp) }
                     Switch(prefs.adult, null)
                 }
             }
+
             error?.let { item { Column(Modifier.padding(16.dp)) { Text(it, color = T.yellow); TextButton({ attempt++ }) { Text("Try again") } } } }
             if (all.isEmpty() && error == null) item { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator() } }
+
             items(all.filter { it.board !in prefs.boards && (prefs.adult || it.ws_board == 1) && (query.isBlank() || it.board.contains(query.trim(' ', '/'), true) || names[it.board]!!.contains(query.trim(), true)) }, key = { it.board }) { b ->
                 Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { set { (it + b.board).distinct() } }.padding(12.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Tag("/${b.board}/", T.board(b.board))

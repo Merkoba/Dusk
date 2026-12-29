@@ -70,6 +70,7 @@ fun fileSize(b: Long) = when {
 
 fun ago(sec: Long, now: Long = System.currentTimeMillis() / 1000): String {
     val d = (now - sec).coerceAtLeast(0)
+
     return when {
         d < 60 -> "now"
         d < 3600 -> "${d / 60}m"

@@ -39,6 +39,7 @@ object Downloads {
         val have = app.library.value.downloaded.toHashSet()
         val todo = items.distinctBy { it.key }.filter { again || it.key !in have }
         val wm = WorkManager.getInstance(app)
+
         for (m in todo) wm.enqueueUniqueWork(
             "dl:${m.key}", ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<DownloadWorker>()
@@ -46,6 +47,7 @@ object Downloads {
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
                 .addTag(TAG).build()
         )
+
         return todo.size
     }
 
@@ -60,7 +62,6 @@ object Downloads {
 
     fun clearFinished(ctx: Context) { WorkManager.getInstance(ctx).pruneWork() }
     fun cancel(ctx: Context) { WorkManager.getInstance(ctx).cancelAllWorkByTag(TAG) }
-
     fun clean(s: String) = s.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex("\\s+"), " ").trim(' ', '.')
 
     fun path(m: Media, p: Prefs) = buildList {
@@ -88,15 +89,18 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             val app = applicationContext as App
             val m = json.decodeFromString(Media.serializer(), inputData.getString("m")!!)
             val prefs = app.prefs.value
+
             try {
                 val target = try { create(m, prefs) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     return@withContext fail("Can't write to the download folder. Pick it again in Settings.")
                 }
+
                 try {
                     open(app, m) { input ->
                         (applicationContext.contentResolver.openOutputStream(target, "w") ?: throw IOException("No output"))
                             .use { input.copyTo(it, 1 shl 16) }
                     }
+
                     if (prefs.folder == null && Build.VERSION.SDK_INT >= 29) applicationContext.contentResolver.update(
                         target, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 } catch (e: Throwable) {
@@ -104,8 +108,10 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                         if (prefs.folder != null) DocumentsContract.deleteDocument(applicationContext.contentResolver, target)
                         else applicationContext.contentResolver.delete(target, null, null)
                     }
+
                     throw e
                 }
+
                 app.library.update { it.copy(downloaded = (listOf(m.key) + (it.downloaded - m.key)).take(5000)) }
                 Result.success()
             } catch (e: GoneException) {
@@ -124,6 +130,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             val f = s.data.toFile()
             if (f.length() == m.size) return f.inputStream().use(sink)
         }
+
         app.http.newCall(Request.Builder().url(m.url).build()).execute().use { r ->
             if (r.code == 404) throw GoneException()
             if (!r.isSuccessful) throw IOException("Server answered ${r.code}")
@@ -139,8 +146,10 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     private suspend fun create(m: Media, p: Prefs, name: String): Uri {
         val cr = applicationContext.contentResolver
         val path = Downloads.path(m, p)
+
         if (p.folder == null) {
             check(Build.VERSION.SDK_INT >= 29)
+
             return cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, Downloads.mime(m.ext))
@@ -148,7 +157,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             })!!
         }
+
         val tree = Uri.parse(p.folder)
+
         // One at a time, or parallel downloads would each create their own copy of a new folder.
         val dir = folders.withLock {
             path.fold(DocumentsContract.getTreeDocumentId(tree)) { parent, child ->
@@ -156,6 +167,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     cr, DocumentsContract.buildDocumentUriUsingTree(tree, parent), Document.MIME_TYPE_DIR, child)!!)
             }
         }
+
         return DocumentsContract.createDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, dir), Downloads.mime(m.ext), name)!!
     }
 

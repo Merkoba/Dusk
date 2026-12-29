@@ -15,30 +15,38 @@ object Comment {
         val out = ArrayList<Seg>()
         val stack = ArrayList<Triple<String, Kind, String>>()
         val text = StringBuilder()
+
         fun flush() {
             if (text.isEmpty()) return
             val top = stack.lastOrNull { it.second != Kind.TEXT }
             val kind = top?.second ?: Kind.TEXT
             val s = text.toString(); text.clear()
+
             if (links && '.' in s && (kind == Kind.TEXT || kind == Kind.GREEN)) {
                 var last = 0
+
                 for (m in url.findAll(s)) {
                     if (m.range.first > last) out += Seg(s.substring(last, m.range.first), kind)
                     out += Seg(m.value, Kind.LINK, if (m.value.startsWith("http")) m.value else "https://${m.value}")
                     last = m.range.last + 1
                 }
+
                 if (last < s.length) out += Seg(s.substring(last), kind)
             } else out += Seg(s, kind, top?.third.orEmpty())
         }
+
         var i = 0
+
         while (i < html.length) {
             val c = html[i]
+
             if (c == '<') {
                 val end = html.indexOf('>', i)
                 if (end < 0) { text.append(unescape(html.substring(i))); break }
                 val raw = html.substring(i + 1, end)
                 i = end + 1
                 val name = raw.trimStart('/').takeWhile { it.isLetterOrDigit() }.lowercase()
+
                 when {
                     name == "br" -> text.append('\n')
                     name == "wbr" -> Unit
@@ -52,6 +60,7 @@ object Comment {
                         val a = attr.findAll(raw).associate { it.groupValues[1].lowercase() to unescape(it.groupValues[2]) }
                         val cls = a["class"].orEmpty()
                         val href = a["href"].orEmpty()
+
                         val (kind, target) = when {
                             name == "a" && href.startsWith("#p") -> Kind.QUOTE to href.drop(2)
                             name == "a" && cross.containsMatchIn(href) -> cross.find(href)!!.groupValues
@@ -64,6 +73,7 @@ object Comment {
                             "quote" in cls -> Kind.GREEN to ""
                             else -> Kind.TEXT to ""
                         }
+
                         stack += Triple(name, kind, target)
                     }
                 }
@@ -73,6 +83,7 @@ object Comment {
                 i = end
             }
         }
+
         flush()
         return out
     }
@@ -82,13 +93,16 @@ object Comment {
 
     private val entity = Regex("&(#x?[0-9a-fA-F]+|[a-z]+);")
     private val named = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to " ")
+
     fun unescape(s: String): String = if ('&' !in s) s else entity.replace(s) { m ->
         val e = m.groupValues[1]
+
         val code = when {
             e.startsWith("#x") -> e.drop(2).toIntOrNull(16)
             e.startsWith("#") -> e.drop(1).toIntOrNull()
             else -> return@replace named[e] ?: m.value
         }
+
         if (code != null && Character.isValidCodePoint(code)) String(Character.toChars(code)) else m.value
     }
 }
@@ -102,6 +116,7 @@ data class Reply(
 class Conversation(val board: String, val no: Long, val title: String, val replies: List<Reply>) {
     val byNo = replies.associateBy { it.no }
     val media = replies.mapNotNull { it.media }.distinctBy { it.key }
+
     /** Posts that got people talking, most answered first. */
     val best = replies.drop(1).filter { it.answeredBy.size >= 2 }.sortedByDescending { it.answeredBy.size }
 }
@@ -114,26 +129,34 @@ fun converse(board: String, all: List<Post>, muted: List<String> = emptyList()):
     val known = shown.mapTo(HashSet()) { it.no }
     val parsed = shown.map { Comment.parse(it.com) }
     val back = HashMap<Long, MutableList<Long>>()
+
     val quotes = parsed.mapIndexed { i, segs ->
         segs.filter { it.kind == Kind.QUOTE }.mapNotNull { it.target.toLongOrNull() }.filter { it in known }.distinct()
             .onEach { q -> if (q != shown[i].no) back.getOrPut(q) { ArrayList() } += shown[i].no }
     }
+
     return Conversation(board, op.no, title, shown.mapIndexed { i, p ->
         // Leading quote links become context cards above the text, so drop them from the body.
         var start = 0
         val lead = ArrayList<Long>()
         val segs = parsed[i]
+
         while (start < segs.size) {
             val s = segs[start]
             val q = s.target.toLongOrNull()
+
             if (s.kind == Kind.QUOTE && q in known) lead += q!!
             else if (!(s.kind == Kind.TEXT && s.text.isBlank())) break
+
             start++
         }
+
         val body = segs.drop(start).toMutableList()
         body.firstOrNull()?.let { if (it.kind == Kind.TEXT) body[0] = it.copy(text = it.text.trimStart()) }
+
         val preview = body.joinToString("") { it.text }.replace('\n', ' ').trim().take(140)
             .ifEmpty { if (p.hasMedia) (if (p.ext in VIDEO) "Video" else "Picture") else "" }
+
         Reply(p, i, body, lead.distinct(), back[p.no].orEmpty(), preview, p.media(board, op.no, title))
     })
 }

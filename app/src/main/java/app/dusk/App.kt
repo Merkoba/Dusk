@@ -25,6 +25,7 @@ class App : Application(), SingletonImageLoader.Factory {
     val library by lazy { Store(File(filesDir, "library.json"), Library.serializer(), Library(), scope) }
     val api by lazy { Api(http, File(cacheDir, "api"), File(filesDir, "kept")) }
     val feed by lazy { Feed(this) }
+
     /** Recently open threads, so going back to one is instant. */
     val open = android.util.LruCache<String, Conversation>(12)
 
