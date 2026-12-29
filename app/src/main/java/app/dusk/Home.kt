@@ -67,7 +67,9 @@ private fun Browse() {
     val nav = LocalNav.current
     val prefs by app.prefs.flow.collectAsState()
     val library by app.library.flow.collectAsState()
-    val all by app.feed.boards.collectAsState()
+    val latest by app.feed.boards.collectAsState()
+    val shown by app.feed.shown.collectAsState()
+    val asked by app.feed.asked.collectAsState()
     val loading by app.feed.loading.collectAsState()
     val error by app.feed.error.collectAsState()
     var only by rememberSaveable { mutableStateOf<String?>(null) }
@@ -77,13 +79,28 @@ private fun Browse() {
     var menu by remember { mutableStateOf<Topic?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
 
-    val topics by produceState<List<Topic>?>(null, all, prefs.boards, only, query, prefs.sort, prefs.mutedWords, library.hidden) {
-        value = withContext(Dispatchers.Default) {
-            arrange(all, prefs.boards, only, query, prefs.sort, prefs.mutedWords, library.hidden.toHashSet())
+    fun arranged(from: Map<String, List<Topic>>) =
+        arrange(from, prefs.boards, only, query, prefs.sort, prefs.mutedWords, library.hidden.toHashSet(), shown.at / 1000)
+    val view by produceState(app.feed.arranged, shown, prefs.boards, only, query, prefs.sort, prefs.mutedWords, library.hidden) {
+        value = withContext(Dispatchers.Default) { Arranged("${shown.at} $only ${prefs.sort} $query", arranged(shown.boards)) }
+        app.feed.arranged = value
+    }
+    val topics = view?.topics
+    val waiting by produceState(0, latest, view, loading) {
+        value = if (loading) 0 else withContext(Dispatchers.Default) {
+            val have = view?.topics.orEmpty().mapTo(HashSet()) { it.key }
+            arranged(latest).count { it.key !in have }
         }
     }
-    val list = rememberLazyListState()
-    val wall = rememberLazyStaggeredGridState()
+    val list = rememberSaveable(view?.id, saver = LazyListState.Saver) { LazyListState() }
+    val wall = rememberSaveable(view?.id, saver = LazyStaggeredGridState.Saver) { LazyStaggeredGridState() }
+    LaunchedEffect(only, shown, latest) { only?.let { if (it !in shown.boards) app.feed.showBoard(it) } }
+    LaunchedEffect(asked, loading) {
+        if (!asked || loading) return@LaunchedEffect
+        app.feed.asked.value = false
+        // Whoever has already scrolled on keeps their place and gets the button instead.
+        if (!(if (prefs.wall) wall.canScrollBackward else list.canScrollBackward)) app.feed.show()
+    }
     val scope = rememberCoroutineScope()
     val reveal = remember { Reveal() }
     fun top() = scope.launch { reveal.shown = true; list.scrollToItem(0); wall.scrollToItem(0) }
@@ -97,7 +114,7 @@ private fun Browse() {
         floatingActionButton = {
             if (!topics.isNullOrEmpty()) reveal.Show {
                 val label = if (only == null) "Watch all" else "Watch /$only/"
-                val still by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && wall.firstVisibleItemIndex == 0 } }
+                val still by remember(list, wall) { derivedStateOf { list.firstVisibleItemIndex == 0 && wall.firstVisibleItemIndex == 0 } }
                 ExtendedFloatingActionButton({ Text(label, fontWeight = FontWeight.SemiBold) }, { Icon(Icons.Rounded.PlayArrow, label) }, ::watch,
                     expanded = still, containerColor = T.orange, contentColor = Color(0xFF1D1F21))
             }
@@ -127,6 +144,12 @@ private fun Browse() {
                             }
                         }
                     }
+                    if (waiting > 0) FilledTonalButton({ app.feed.show(); reveal.shown = true }, contentPadding = PaddingValues(12.dp, 0.dp)) {
+                        Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(16.dp))
+                        Text("$waiting new", Modifier.padding(start = 4.dp), maxLines = 1)
+                    } else error?.let {
+                        Text(it, Modifier.widthIn(max = 150.dp), color = T.yellow, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                     IconButton({ searching = true }) { Icon(Icons.Rounded.Search, "Search") }
                     IconButton({ app.prefs.update { it.copy(wall = !it.wall) } }) {
                         if (prefs.wall) Icon(Icons.Rounded.ViewAgenda, "Show as list") else Icon(Icons.Rounded.Dashboard, "Show as picture wall")
@@ -138,19 +161,17 @@ private fun Browse() {
                 items(prefs.boards) { b -> BoardChip("/$b/", only == b, T.board(b)) { only = if (only == b) null else b; if (only != null) app.feed.refresh(b); top() } }
                 item { BoardChip("Edit", false, T.dim) { nav.go(Screen.Boards) } }
             }
-            error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = T.yellow, fontSize = 13.sp) }
-            val shown = topics
-            PullToRefreshBox(loading && all.isNotEmpty(), { app.feed.refresh(only) }, Modifier.fillMaxSize()) {
+            PullToRefreshBox(loading && asked, { app.feed.asked.value = true; app.feed.refresh(only) }, Modifier.fillMaxSize()) {
                 when {
-                    shown.isNullOrEmpty() && (loading || shown == null) -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-                    shown.isNullOrEmpty() -> if (query.isNotBlank()) Empty("No matches", "Nothing on your boards mentions “$query” right now.")
+                    topics.isNullOrEmpty() && (loading || topics == null) -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    topics.isNullOrEmpty() -> if (query.isNotBlank()) Empty("No matches", "Nothing on your boards mentions “$query” right now.")
                         else Empty("Nothing here yet", error ?: "This board has no threads to show.", "Try again") { app.feed.refresh(only) }
                     prefs.wall -> LazyVerticalStaggeredGrid(
                         StaggeredGridCells.Adaptive(160.dp), state = wall, verticalItemSpacing = 8.dp,
                         horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 96.dp),
-                    ) { items(shown.filter { it.media != null }, key = { it.key }) { t -> WallCard(t, only == null, { nav.go(Screen.Thread(t.board, t.op.no, t.title)) }) { menu = t } } }
+                    ) { items(topics.filter { it.media != null }, key = { it.key }) { t -> WallCard(t, only == null, { nav.go(Screen.Thread(t.board, t.op.no, t.title)) }) { menu = t } } }
                     else -> LazyColumn(state = list, contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(shown, key = { it.key }, contentType = { 0 }) { t ->
+                        items(topics, key = { it.key }, contentType = { 0 }) { t ->
                             TopicCard(t, only == null, library.visit(t.key), { nav.go(Screen.Thread(t.board, t.op.no, t.title)) }) { menu = t }
                         }
                     }
@@ -180,12 +201,14 @@ private fun TopicCard(t: Topic, showBoard: Boolean, visit: Visit?, onClick: () -
             Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (visit != null) T.dim else T.fg)
             val rest = if (t.op.sub.isBlank()) t.text.removePrefix(t.title).trim() else t.text
             if (rest.isNotEmpty()) Text(rest, Modifier.padding(top = 4.dp), color = T.dim, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Counted from this list's own numbers, so the tag can't pop in while you read.
+            val unread = if (visit != null) t.op.replies - visit.replies else 0
             FlowRow(Modifier.padding(top = 8.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 if (showBoard) Tag("/${t.board}/", T.board(t.board))
                 Meta(Icons.AutoMirrored.Rounded.Chat, "${t.op.replies}", "Replies")
                 Meta(Icons.Rounded.Image, "${t.pictures}", "Pictures and videos")
                 Text(ago(t.op.time), color = T.dim, fontSize = 12.sp, lineHeight = 16.sp)
-                if (visit != null && visit.unread > 0) Tag("${visit.unread} new", T.orange)
+                if (unread > 0) Tag("$unread new", T.orange)
             }
         }
         t.media?.let { Spacer(Modifier.width(12.dp)); Thumb(it, Modifier.size(88.dp)) }

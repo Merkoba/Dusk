@@ -13,8 +13,8 @@ android {
         applicationId = "app.dusk"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
     // Personal sideload key. Updates must be signed with the same one, so keep dusk.jks backed up.
     val keyFile = rootProject.file("dusk.jks")

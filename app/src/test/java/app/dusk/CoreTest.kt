@@ -31,6 +31,11 @@ class CoreTest {
         assertEquals("small/22", arrange(all, listOf("big", "small"), null, "", Sort.HOT, emptyList(), emptySet(), 3600).first().key)
         assertEquals(1, arrange(all, listOf("big", "small"), "small", "t20", Sort.NEW, emptyList(), emptySet(), 3600).size)
     }
+    @Test fun hidingKeepsTheOrder() {
+        val all = mapOf("g" to (1L..40).map { Topic("g", Post(it, com = "t$it", time = it * 500, replies = (it * 37 % 90).toInt())) })
+        fun keys(hidden: Set<String>) = arrange(all, listOf("g"), null, "", Sort.HOT, emptyList(), hidden, 30_000).map { it.key }
+        assertEquals(keys(emptySet()) - "g/7", keys(setOf("g/7")))
+    }
     @Test fun boardLinksAndDuplicates() {
         assertEquals("https://boards.4chan.org/s/", Comment.parse("""<a href="//boards.4chan.org/s/" class="quotelink">&gt;&gt;&gt;/s/</a>""")[0].target)
         assertEquals("https://boards.4chan.org/x/catalog", Comment.parse("""<a href="/x/catalog">c</a>""")[0].target)

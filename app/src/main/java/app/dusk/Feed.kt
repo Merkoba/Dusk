@@ -11,8 +11,22 @@ data class Topic(val board: String, val op: Post) {
     val pictures get() = op.images + if (op.hasMedia) 1 else 0
 }
 
-/** One stream made of every board you follow. */
+/** The boards as they were at one moment. The list on screen only ever shows one of these. */
+data class Snapshot(val boards: Map<String, List<Topic>> = emptyMap(), val at: Long = 0)
+
+/** An arranged list. When [id] changes it is a different list, so it starts from the top. */
+class Arranged(val id: String, val topics: List<Topic>)
+
+/**
+ * One stream made of every board you follow. Fresh data collects in [boards] while the screen keeps
+ * showing [shown], so nothing moves under the reader until they ask for it.
+ */
 class Feed(private val app: App) {
+    val shown = MutableStateFlow(Snapshot())
+    /** The reader asked for new content, by pulling down or choosing boards. */
+    val asked = MutableStateFlow(false)
+    /** Last list on screen, so coming back to it is instant and keeps its place. */
+    var arranged: Arranged? = null
     val boards = MutableStateFlow<Map<String, List<Topic>>>(emptyMap())
     val loading = MutableStateFlow(false)
     val error = MutableStateFlow<String?>(null)
@@ -29,7 +43,17 @@ class Feed(private val app: App) {
     /** Coming back from a thread should not reshuffle the list you were just looking at. */
     fun refreshIfStale() {
         val missing = app.prefs.value.boards.any { it !in boards.value }
+        if (missing && shown.value.boards.isNotEmpty()) asked.value = true
         if (missing || System.currentTimeMillis() - refreshed > 5 * 60_000) refresh()
+    }
+
+    /** Puts everything loaded so far on screen. */
+    fun show() { shown.value = Snapshot(boards.value, System.currentTimeMillis()) }
+
+    /** Adds a board that is not on screen yet, leaving the others as they are. */
+    fun showBoard(board: String) {
+        val topics = boards.value[board] ?: return
+        shown.update { if (board in it.boards) it else it.copy(boards = it.boards + (board to topics)) }
     }
 
     fun refresh(first: String? = null) {
@@ -39,14 +63,20 @@ class Feed(private val app: App) {
             loading.value = true
             try {
                 val list = app.prefs.value.boards.sortedByDescending { it == first }
-                for (b in list) if (b !in boards.value) app.api.cachedCatalog(b)?.let { put(b, it) }
+                coroutineScope { for (b in list) if (b !in boards.value) launch { app.api.cachedCatalog(b)?.let { put(b, it) } } }
+                fun showFirst() { if (shown.value.boards.isEmpty() && boards.value.isNotEmpty()) show() }
+                showFirst()
+                // With nothing saved yet, wait a moment so the first list is already a mix of boards.
+                val started = System.currentTimeMillis()
                 var failed: Throwable? = null
                 var offline = false
                 for (b in list) try {
                     val r = app.api.catalog(b, background = b != first && b != list.first())
                     offline = offline || r.offline
                     put(b, r.data)
+                    if (System.currentTimeMillis() - started > 4_000) showFirst()
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = e }
+                showFirst()
                 error.value = when {
                     offline -> "Offline, showing the last copy"
                     failed != null -> "Couldn't load some boards"
