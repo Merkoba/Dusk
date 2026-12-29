@@ -100,7 +100,8 @@ fun Viewer(reel: Reel, close: () -> Unit) {
     var queued by remember { mutableStateOf<Set<String>>(emptySet()) }
     var zoomed by remember { mutableStateOf(false) }
     var caption by remember { mutableStateOf(false) }
-    val limited = prefs.wifiOnlyFull && app.metered && !nav.allowAll
+    val metered by app.metered.collectAsState()
+    val limited = prefs.wifiOnlyFull && metered && !nav.allowAll
     fun full(m: Media) = !limited || m.key in allowed
 
     fun keep(m: Media) {
@@ -118,6 +119,7 @@ fun Viewer(reel: Reel, close: () -> Unit) {
     var drawn by remember { mutableStateOf<String?>(null) }
     var ended by remember { mutableIntStateOf(0) }
     var broken by remember { mutableStateOf<String?>(null) }
+    var dropped by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
 
     DisposableEffect(Unit) {
@@ -131,7 +133,10 @@ fun Viewer(reel: Reel, close: () -> Unit) {
                 val id = player.currentMediaItem?.mediaId
 
                 // Decoders hiccup, so try once more before giving up on a file.
-                if (retried != id) { retried = id; player.prepare() } else broken = id
+                if (retried != id) { retried = id; player.prepare() } else {
+                    dropped = e.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                    broken = id
+                }
             }
 
             override fun onPlayWhenReadyChanged(ready: Boolean, reason: Int) { playing = ready }
@@ -175,8 +180,12 @@ fun Viewer(reel: Reel, close: () -> Unit) {
         delay(250)
         for (m in items.drop(pager.settledPage + 1).take(6)) SingletonImageLoader.get(ctx).enqueue(ImageRequest.Builder(ctx).data(m.thumb).build())
 
-        for (m in items.drop(pager.settledPage + 1).take(3)) {
-            if (!m.isVideo) SingletonImageLoader.get(ctx).enqueue(ImageRequest.Builder(ctx).data(m.url).memoryCachePolicy(coil3.request.CachePolicy.DISABLED).build())
+        // What is on screen gets the connection first. Moving on cancels the rest, so nothing piles up.
+        snapshotFlow { shown == current.key || drawn == current.key }.first { it }
+
+        for ((i, m) in items.drop(pager.settledPage + 1).take(3).withIndex()) {
+            // The next page is already loading its own picture.
+            if (!m.isVideo) { if (i > 0) SingletonImageLoader.get(ctx).execute(ImageRequest.Builder(ctx).data(m.url).memoryCachePolicy(coil3.request.CachePolicy.DISABLED).build()) }
             else withContext(Dispatchers.IO) {
                 runCatching { runInterruptible { CacheWriter(app.video.createDataSource(), DataSpec.Builder().setUri(m.url).setLength(minOf(m.size, 1_500_000)).build(), null, null).cache() } }
             }
@@ -253,23 +262,14 @@ fun Viewer(reel: Reel, close: () -> Unit) {
                             TextButton({ nav.allowAll = true }, colors = ButtonDefaults.textButtonColors(containerColor = Color(0x99000000))) { Text("Load everything this time") }
                         }
                     }
-                    m.isVideo -> VideoPage(m, player, here, here && drawn == m.key, here && broken == m.key) { chrome = !chrome }
-                    else -> {
-                        val state = rememberZoomableImageState()
+                    m.isVideo -> VideoPage(m, player, here, here && drawn == m.key, here && broken == m.key,
+                        retry = if (dropped) ({ broken = null; player.prepare(); player.play() }) else null) { chrome = !chrome }
+                    else -> PicturePage(m, here, { zoomed = it }, {
+                        // Already paid for, so it stays sharp if the phone moves to mobile data.
+                        allowed = allowed + m.key
 
-                        if (here) { val z = (state.zoomableState.zoomFraction ?: 0f) > .05f; LaunchedEffect(z) { zoomed = z } }
-                        else LaunchedEffect(Unit) { state.zoomableState.resetZoom(snap()) }
-
-                        if (here && state.isImageDisplayed) LaunchedEffect(Unit) { shown = m.key }
-
-                        // Keep the preview behind until the sharp picture has fully faded in.
-                        var cover by remember { mutableStateOf(true) }
-                        LaunchedEffect(state.isImageDisplayed) { if (state.isImageDisplayed) { delay(600); cover = false } else cover = true }
-                        if (cover) AsyncImage(m.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-
-                        ZoomableAsyncImage(ImageRequest.Builder(ctx).data(m.url).build(), Comment.plain(m.filename), state = state,
-                            modifier = Modifier.fillMaxSize(), onClick = { chrome = !chrome }, onLongClick = { keep(m) })
-                    }
+                        if (it) shown = m.key
+                    }, { chrome = !chrome }) { keep(m) }
                 }
             }
         }
@@ -336,9 +336,50 @@ private fun Control(icon: ImageVector, label: String, tint: Color = Color.White,
     Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).widthIn(min = 60.dp).padding(6.dp, 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
 ) { Icon(icon, null, tint = tint); Text(label, color = tint, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1) }
 
+/** The preview, then the full picture on top. Failed downloads are retried, and never fail silently. */
+@Composable
+private fun PicturePage(m: Media, here: Boolean, onZoom: (Boolean) -> Unit, onShown: (Boolean) -> Unit, onTap: () -> Unit, onHold: () -> Unit) {
+    val ctx = LocalContext.current
+    var attempt by remember { mutableIntStateOf(0) }
+    var tries by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
+    fun again() { failed = false; attempt++ }
+
+    LaunchedEffect(failed, here) {
+        if (failed && here && tries < 2) { delay(1_500L * (tries + 1)); tries++; again() }
+    }
+
+    key(attempt) {
+        val state = rememberZoomableImageState()
+        val ready = state.isImageDisplayed
+
+        if (here) { val z = (state.zoomableState.zoomFraction ?: 0f) > .05f; LaunchedEffect(z) { onZoom(z) } }
+        else LaunchedEffect(Unit) { state.zoomableState.resetZoom(snap()) }
+
+        LaunchedEffect(ready, here) { if (ready) onShown(here) }
+
+        // Keep the preview behind until the sharp picture has fully faded in.
+        var cover by remember { mutableStateOf(true) }
+        LaunchedEffect(ready) { if (ready) { delay(600); cover = false } else cover = true }
+        if (cover) AsyncImage(m.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+
+        val request = remember { ImageRequest.Builder(ctx).data(m.url).listener(onError = { _, _ -> failed = true }).build() }
+        ZoomableAsyncImage(request, Comment.plain(m.filename), state = state, modifier = Modifier.fillMaxSize(), onClick = { onTap() }, onLongClick = { onHold() })
+
+        // Quick loads should not flash a spinner.
+        var slow by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { delay(500); slow = true }
+
+        if (here && !ready) {
+            if (failed && tries >= 2) Button({ tries = 0; again() }) { Text("Couldn't load the full picture. Try again") }
+            else if (slow) CircularProgressIndicator(color = Color.White)
+        }
+    }
+}
+
 /** Tap for controls, double-tap a side to skip five seconds, hold for double speed. */
 @Composable
-private fun VideoPage(m: Media, player: ExoPlayer, here: Boolean, drawn: Boolean, broken: Boolean, onTap: () -> Unit) {
+private fun VideoPage(m: Media, player: ExoPlayer, here: Boolean, drawn: Boolean, broken: Boolean, retry: (() -> Unit)?, onTap: () -> Unit) {
     val ctx = LocalContext.current
     var fast by remember { mutableStateOf(false) }
 
@@ -357,7 +398,10 @@ private fun VideoPage(m: Media, player: ExoPlayer, here: Boolean, drawn: Boolean
 
         if (!drawn) AsyncImage(m.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         if (here && !drawn && !broken) CircularProgressIndicator(color = Color.White)
-        if (broken) Button({ ctx.openWeb(m.url) }) { Text("Can't play this here. Open in browser") }
+
+        if (broken && retry != null) Button(retry) { Text("Couldn't load this video. Try again") }
+        else if (broken) Button({ ctx.openWeb(m.url) }) { Text("Can't play this here. Open in browser") }
+
         if (fast) Tag("2× speed", Color.White, Modifier.align(Alignment.TopCenter).padding(80.dp))
     }
 }

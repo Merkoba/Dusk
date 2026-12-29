@@ -331,7 +331,7 @@ private fun PostView(c: Conversation, r: Reply, onMedia: (Media) -> Unit, onLong
                 Thumb(m, Modifier.fillMaxSize())
                 val prefs = app.prefs.value
 
-                if (op && !m.isVideo && !m.spoiler && !prefs.blurThumbs && !(prefs.wifiOnlyFull && app.metered))
+                if (op && !m.isVideo && !m.spoiler && !prefs.blurThumbs && !(prefs.wifiOnlyFull && app.metered.collectAsState().value))
                     AsyncImage(m.url, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             }
         }

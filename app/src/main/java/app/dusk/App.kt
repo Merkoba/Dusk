@@ -2,6 +2,8 @@ package app.dusk
 
 import android.app.Application
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -15,6 +17,7 @@ import coil3.disk.directory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 import okhttp3.OkHttpClient
 import java.io.File
 
@@ -42,7 +45,19 @@ class App : Application(), SingletonImageLoader.Factory {
         scope.launch(Dispatchers.IO) { api.trim(); video }
     }
 
-    val metered get() = getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+    /** Whether the connection counts as mobile data. Follows the phone as it moves between networks. */
+    val metered by lazy {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val state = MutableStateFlow(manager.isActiveNetworkMetered)
+
+        manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, now: NetworkCapabilities) {
+                state.value = !now.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            }
+        })
+
+        state.asStateFlow()
+    }
 
     override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context)
         .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
