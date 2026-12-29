@@ -14,8 +14,8 @@ android {
         applicationId = "app.dusk"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     // Personal sideload key. Updates must be signed with the same one, so keep dusk.jks backed up.
