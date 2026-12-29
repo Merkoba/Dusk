@@ -11,6 +11,7 @@ There is no posting, no account, no ads and no tracking. It doesn't copy the sit
 - **One feed** made from all the boards you follow, with a colour for each board
 - Sort by **Hot**, **New**, **Active** or **Most media**. Hot is relative to each board's own pace, so quiet boards still show up
 - Switch between a list and a **picture wall**
+- **Visit** any board for a quick look, without adding it to your feed
 - Search across your boards, hide threads and mute words
 
 ### Read

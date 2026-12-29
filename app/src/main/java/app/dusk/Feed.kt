@@ -20,8 +20,11 @@ class Arranged(val id: String, val topics: List<Topic>)
 /**
  * One stream made of every board you follow. Fresh data collects in [boards] while the screen keeps
  * showing [shown], so nothing moves under the reader until they ask for it.
+ *
+ * With [visiting] it holds only that board, whether or not you follow it.
  */
-class Feed(private val app: App) {
+class Feed(private val app: App, private val visiting: String? = null) {
+    private val follow get() = visiting?.let { listOf(it) } ?: app.prefs.value.boards
     val shown = MutableStateFlow(Snapshot())
 
     /** The reader asked for new content, by pulling down or choosing boards. */
@@ -31,7 +34,7 @@ class Feed(private val app: App) {
     var arranged: Arranged? = null
 
     val boards = MutableStateFlow<Map<String, List<Topic>>>(emptyMap())
-    val loading = MutableStateFlow(false)
+    val loading = MutableStateFlow(visiting != null)
     val error = MutableStateFlow<String?>(null)
     val directory = MutableStateFlow<List<Board>>(emptyList())
     private var job: Job? = null
@@ -45,8 +48,8 @@ class Feed(private val app: App) {
 
     /** Coming back from a thread should not reshuffle the list you were just looking at. */
     fun refreshIfStale() {
-        val missing = app.prefs.value.boards.any { it !in boards.value }
-        if (missing && shown.value.boards.isNotEmpty()) asked.value = true
+        val missing = follow.any { it !in boards.value }
+        if (missing && (visiting != null || shown.value.boards.isNotEmpty())) asked.value = true
         if (missing || System.currentTimeMillis() - refreshed > 5 * 60_000) refresh()
     }
 
@@ -67,7 +70,7 @@ class Feed(private val app: App) {
             loading.value = true
 
             try {
-                val list = app.prefs.value.boards.sortedByDescending { it == first }
+                val list = follow.sortedByDescending { it == first }
                 coroutineScope { for (b in list) if (b !in boards.value) launch { app.api.cachedCatalog(b)?.let { put(b, it) } } }
                 fun showFirst() { if (shown.value.boards.isEmpty() && boards.value.isNotEmpty()) show() }
                 showFirst()
@@ -89,7 +92,7 @@ class Feed(private val app: App) {
 
                 error.value = when {
                     offline -> "Offline, showing the last copy"
-                    failed != null -> "Couldn't load some boards"
+                    failed != null -> if (visiting != null) "Couldn't load /$visiting/" else "Couldn't load some boards"
                     else -> null
                 }
             } finally {

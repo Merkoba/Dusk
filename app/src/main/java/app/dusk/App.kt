@@ -29,6 +29,14 @@ class App : Application(), SingletonImageLoader.Factory {
     val api by lazy { Api(http, File(cacheDir, "api"), File(filesDir, "kept")) }
     val feed by lazy { Feed(this) }
 
+    /** Boards opened just for a look. Each has its own feed, so the main one never notices. */
+    private val visits = android.util.LruCache<String, Feed>(6)
+
+    fun visit(board: String) = synchronized(visits) { visits.get(board) ?: Feed(this, board).also { visits.put(board, it) } }
+
+    /** The next visit starts over with a current list instead of the one from last time. */
+    fun forgetVisit(board: String) { visits.remove(board) }
+
     /** Recently open threads, so going back to one is instant. */
     val open = android.util.LruCache<String, Conversation>(12)
 

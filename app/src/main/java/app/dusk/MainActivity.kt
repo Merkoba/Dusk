@@ -31,6 +31,8 @@ import kotlinx.serialization.Serializable
 sealed interface Screen {
     @Serializable data object Home : Screen
     @Serializable data object Boards : Screen
+    @Serializable data object Pick : Screen
+    @Serializable data class Board(val board: String) : Screen
     @Serializable data class Thread(val board: String, val no: Long, val title: String, val media: Boolean = false, val post: Long = 0) : Screen
 }
 
@@ -103,6 +105,8 @@ fun Root(app: App, start: List<Screen> = listOf(Screen.Home)) {
                         when (s) {
                             Screen.Home -> HomeScreen()
                             Screen.Boards -> BoardsScreen()
+                            Screen.Pick -> BoardsScreen(visiting = true)
+                            is Screen.Board -> VisitScreen(s.board)
                             is Screen.Thread -> ThreadScreen(s)
                         }
                     }
