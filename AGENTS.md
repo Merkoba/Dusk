@@ -11,6 +11,15 @@ When you release a new version of Dusk, push it to GitHub automatically, without
 
 Never commit `dusk.jks`, `keystore.properties` or APK files. Every release must be signed with the same `dusk.jks`, or it won't install over the existing app.
 
+## Comments
+
+Comments are important, but only write one when it isn't clear what a function or piece of code is doing, or why.
+
+- **Explain what the code can't show by itself**, such as a non-obvious reason, a workaround, a limit or a surprising side effect.
+- **Don't comment code that is already clear.** Never repeat in words what a name or a line already says.
+- Try a clearer name first. If the code is still not obvious, add the comment.
+- Keep comments short, and update or remove them when the code changes.
+
 ## Vertical spacing (blank lines)
 
 Follow a strict structural rule for blank lines rather than grouping statements by how related they are. It applies to statements in a block or lambda, class members and top-level declarations, in both `.kt` and `.kts` files.
